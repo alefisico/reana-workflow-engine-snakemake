@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from typing import List, Generator, Optional
 
 from bravado.exception import HTTPNotFound
-from reana_commons.config import REANA_DEFAULT_SNAKEMAKE_ENV_IMAGE
 from reana_commons.utils import build_progress_message
 
 from reana_commons.api_client import JobControllerAPIClient
@@ -132,7 +131,7 @@ class Executor(RemoteExecutor):
                     "workflow_workspace": workflow_workspace,
                     "job_name": self._build_job_name(job),
                     "cvmfs_mounts": MOUNT_CVMFS,
-                    "compute_backend": job.resources.get("compute_backend", ""),
+                    "compute_backend": job.resources.get("compute_backend") or None,
                     "kerberos": job.resources.get("kerberos", WORKFLOW_KERBEROS),
                     "unpacked_img": job.resources.get("unpacked_img", False),
                     "kubernetes_uid": job.resources.get("kubernetes_uid"),
@@ -279,14 +278,13 @@ class Executor(RemoteExecutor):
         return job.name
 
     @staticmethod
-    def _get_container_image(job: JobExecutorInterface) -> str:
+    def _get_container_image(job: JobExecutorInterface) -> Optional[str]:
         if job.container_img_url:
             container_image = job.container_img_url.replace("docker://", "")
             log.info(f"Environment: {container_image}")
-        else:
-            container_image = REANA_DEFAULT_SNAKEMAKE_ENV_IMAGE
-            log.info(f"No environment specified, falling back to: {container_image}")
-        return container_image
+            return container_image
+        log.info("No container specified, job will run natively on the compute node")
+        return None
 
     def _handle_job_status(
         self,
