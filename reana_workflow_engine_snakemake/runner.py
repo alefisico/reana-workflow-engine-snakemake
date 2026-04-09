@@ -89,6 +89,8 @@ def run_jobs(
                 dag_settings=DAGSettings(),
             )
 
+            dag_api.unlock()
+
             dag_api.execute_workflow(
                 executor="reana",
             )
