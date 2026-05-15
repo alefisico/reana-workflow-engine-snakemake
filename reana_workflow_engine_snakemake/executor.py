@@ -158,12 +158,18 @@ class Executor(RemoteExecutor):
                     ),
                     "slurm_partition": job.resources.get("slurm_partition"),
                     "slurm_time": job.resources.get("slurm_time"),
+                    "slurm_cpus": job.threads,
+                    "slurm_mem": job.resources.get("mem_mb"),
+                    "slurm_nodes": job.resources.get("slurm_nodes"),
+                    "slurm_ntasks": job.resources.get("slurm_ntasks"),
+                    "slurm_gres": job.resources.get("slurm_gres"),
                     "c4p_cpu_cores": job.resources.get("c4p_cpu_cores"),
                     "c4p_memory_limit": job.resources.get("c4p_memory_limit"),
                     "c4p_additional_requirements": job.resources.get(
                         "c4p_additional_requirements"
                     ),
                 }
+                log.info(f"Submitting job with slurm_cpus={job_request_body.get('slurm_cpus')} slurm_mem={job_request_body.get('slurm_mem')} compute_backend={job_request_body.get('compute_backend')}")
                 job_id = self._submit_job(
                     self.rjc_api_client, self.publisher, job_request_body
                 )
@@ -174,8 +180,9 @@ class Executor(RemoteExecutor):
                 # Python code
                 log.error("Python code execution is not supported yet.")
         except Exception as e:
-            log.error(f"Error submitting job {job.name}: {e}")
-            return
+            import traceback
+            log.error(f"Error submitting job {job.name}: {e}\n{traceback.format_exc()}")
+            self.report_job_error(SubmittedJobInfo(job=job))
 
     async def check_active_jobs(
         self, active_jobs: List[SubmittedJobInfo]
@@ -209,6 +216,7 @@ class Executor(RemoteExecutor):
 
         for active_job in active_jobs:
             async with self.status_rate_limiter:
+                handled = False
                 try:
                     job_id = active_job.external_jobid
 
@@ -216,24 +224,38 @@ class Executor(RemoteExecutor):
 
                     if status == JobStatus.finished.name or active_job.job.is_norun:
                         self.report_job_success(active_job)
-                        self._handle_job_status(
-                            active_job.external_jobid,
-                            active_job.job.name,
-                            job_status=JobStatus.finished,
-                            workflow_status=RunStatus.running,
-                        )
+                        handled = True
+                        try:
+                            self._handle_job_status(
+                                active_job.external_jobid,
+                                active_job.job.name,
+                                job_status=JobStatus.finished,
+                                workflow_status=RunStatus.running,
+                            )
+                        except Exception as pub_e:
+                            log.error(
+                                f"Publisher error after job {active_job.external_jobid} succeeded "
+                                f"(job already reported as success): {pub_e}"
+                            )
 
                     elif status in (
                         JobStatus.failed.name,
                         JobStatus.stopped.name,
                     ):
                         self.report_job_error(active_job)
-                        self._handle_job_status(
-                            active_job.external_jobid,
-                            active_job.job.name,
-                            job_status=JobStatus.failed,
-                            workflow_status=RunStatus.failed,
-                        )
+                        handled = True
+                        try:
+                            self._handle_job_status(
+                                active_job.external_jobid,
+                                active_job.job.name,
+                                job_status=JobStatus.failed,
+                                workflow_status=RunStatus.failed,
+                            )
+                        except Exception as pub_e:
+                            log.error(
+                                f"Publisher error after job {active_job.external_jobid} failed "
+                                f"(job already reported as error): {pub_e}"
+                            )
 
                     else:
                         yield active_job
@@ -242,7 +264,15 @@ class Executor(RemoteExecutor):
                     log.error(
                         f"Something went wrong while checking the status of the active jobs.\nError message{str(e)}"
                     )
-                    self.report_job_error(active_job)
+                    if not handled:
+                        self.report_job_error(active_job)
+
+                except Exception as e:
+                    log.error(
+                        f"Unexpected error while checking job {active_job.external_jobid}: {e}"
+                    )
+                    if not handled:
+                        self.report_job_error(active_job)
 
     def cancel_jobs(self, active_jobs: List[SubmittedJobInfo]):
         """Override generic executor cancel_jobs method."""

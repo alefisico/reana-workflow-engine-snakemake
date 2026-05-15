@@ -17,6 +17,7 @@ from snakemake.settings.types import (
     ConfigSettings,
     DAGSettings,
     DeploymentSettings,
+    ExecutionSettings,
     OutputSettings,
     ResourceSettings,
     StorageSettings,
@@ -86,13 +87,14 @@ def run_jobs(
                 workdir=Path(workflow_workspace),
             )
             dag_api = workflow_api.dag(
-                dag_settings=DAGSettings(),
+                dag_settings=DAGSettings(force_incomplete=True),
             )
 
             dag_api.unlock()
 
             dag_api.execute_workflow(
                 executor="reana",
+                execution_settings=ExecutionSettings(latency_wait=300),
             )
 
             report_file_name = operational_options.get(
