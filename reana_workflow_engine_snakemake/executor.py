@@ -125,7 +125,7 @@ class Executor(RemoteExecutor):
                 # Shell command
                 job_request_body = {
                     "workflow_uuid": workflow_uuid,
-                    "image": container_image,
+                    "image": container_image or "",
                     "cmd": f"cd {workflow_workspace} && {job.shellcmd}",
                     "prettified_cmd": job.shellcmd,
                     "workflow_workspace": workflow_workspace,
